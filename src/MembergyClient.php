@@ -144,7 +144,7 @@ class MembergyClient
 
     public function flush(?string $resource = null): void
     {
-        $this->connector->responseCache()?->invalidate($resource);
+        $this->connector->responseCache()?->invalidate($resource, $this->connector->cacheNamespace());
     }
 
     /** @return array<string, string|int> */

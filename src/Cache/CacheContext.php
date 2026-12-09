@@ -14,5 +14,8 @@ final readonly class CacheContext
         public string $resource,
         public string $scope,
         public ?CacheEntry $entry,
+        public bool $website = false,
+        public ?string $websiteKey = null,
+        public ?CacheEntry $websiteEntry = null,
     ) {}
 }

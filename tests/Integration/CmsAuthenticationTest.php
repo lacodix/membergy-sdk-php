@@ -350,7 +350,7 @@ it('rejects credentials in request URLs before a cache lookup', function () {
     expect($store->reads)->toBe(0)->and($store->writes)->toBe(0);
 });
 
-it('sends the actual Guzzle request to the trusted origin once without following redirects', function () {
+it('sends the actual Guzzle request to the trusted origin once without following redirects', function (bool $conditionalReferer) {
     $mockHandler = new MockHandler([
         new Response(302, ['Location' => 'https://foreign.invalid']),
         new Response(200),
@@ -363,11 +363,16 @@ it('sends the actual Guzzle request to the trusted origin once without following
     (new ReflectionProperty(Connector::class, 'sender'))->setValue($connector, $sender);
     $request = new ShowPageRequest('demo', 'willkommen');
     $request->config()->add('allow_redirects', true);
+    if ($conditionalReferer) {
+        $request->config()->add('_conditional', ['Referer' => 'https://website.example.test/news']);
+    }
     $response = $connector->send($request);
     expect($response->status())->toBe(302)->and($history)->toHaveCount(1)
         ->and(hash_equals(testCmsToken(), $history[0]['request']->getHeaderLine('X-Membergy-Cms-Token')))->toBeTrue()
-        ->and($response->getPsrRequest()->hasHeader('X-Membergy-Cms-Token'))->toBeFalse();
-});
+        ->and($response->getPsrRequest()->hasHeader('X-Membergy-Cms-Token'))->toBeFalse()
+        ->and($mockHandler->getLastRequest()?->hasHeader('Referer'))->toBe($conditionalReferer)
+        ->and($mockHandler->getLastRequest()?->hasHeader('X-Livewire'))->toBeFalse();
+})->with([false, true]);
 
 it('carries CMS authentication on asynchronous calls and rejects missing credentials there too', function () {
     $mock = new MockClient(['*' => static function (PendingRequest $pending): MockResponse {

@@ -8,6 +8,10 @@ use InvalidArgumentException;
 
 final readonly class CacheOptions
 {
+    public const DEFAULT_WEBSITE_TTL = 900;
+
+    public const MIN_WEBSITE_TTL = 300;
+
     /** @var array<string, int> */
     public array $resourceTtls;
 
@@ -19,6 +23,8 @@ final readonly class CacheOptions
         public int $defaultTtl = 300,
         public int $staleTtl = 86400,
         array $resourceTtls = [],
+        public int $websiteTtl = self::DEFAULT_WEBSITE_TTL,
+        public bool $websiteEnabled = true,
     ) {
         if ($this->prefix === '' || preg_match('/^[a-zA-Z0-9._:-]+$/', $this->prefix) !== 1) {
             throw new InvalidArgumentException('The Membergy cache prefix is invalid.');
@@ -26,6 +32,10 @@ final readonly class CacheOptions
 
         if ($this->defaultTtl < 0 || $this->staleTtl < 0) {
             throw new InvalidArgumentException('Membergy cache TTL values cannot be negative.');
+        }
+
+        if ($this->websiteEnabled && $this->websiteTtl < self::MIN_WEBSITE_TTL) {
+            throw new InvalidArgumentException('The Membergy website cache TTL must be at least 300 seconds when enabled.');
         }
 
         foreach ($resourceTtls as $resource => $ttl) {

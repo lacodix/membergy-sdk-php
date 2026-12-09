@@ -84,21 +84,103 @@ AnchorNavigation fixture directory and compared independently. Synthetic anchor 
 are not HTTP captures. Registration response/wire/schema parity is a separate gate and
 is not implied by CMS alignment. See the README for published-view upgrade effects.
 
+## Guest website cache
+
+The SDK can use an authenticated server-side guest `GET` of a Pages, Menus or
+Boilerplates list or detail when Membergy returns `200` JSON with
+`Cache-Control: private, max-age=900, must-revalidate`. The cacheable API response
+varies on `Accept`, `Authorization`, `Cookie`, `Origin`, `X-Membergy-Cms-Token`,
+`Referer` and `X-Livewire`. The SDK recognizes the last two fields only for eligible
+private guest responses whose outgoing requests omit both headers. The SDK skips
+responses with unknown or wildcard `Vary`, `Set-Cookie`, `no-store`, `no-cache` or an
+incompatible response format. Guest requests use the configured server CMS key and
+omit visitor authorization, cookies and `Origin`. The visitor token stays in its
+own scope when present. The fresh guest policy requires the SDK's original Guzzle
+sender and handler stack. A custom stack, replaced sender, client certificate or
+client SSL key bypasses both response caches for guest website reads.
+Use the built-in transport to verify guest caching against a real backend. A
+kernel-injected sender can still be used for separate HTTP contract tests.
+
+Deployments that still return `private, no-store` do not enable this cache. The SDK
+regression tests use separate Laravel HTTP requests with mocked upstream responses
+and independent PHP workers sharing a Laravel file store. The worker test observes
+a failed lock acquisition before the owner completes. Verify the response headers
+and cache behavior against the target deployment before a website pilot.
+
+The local website TTL defaults to 900 seconds. Enabled settings below 300 seconds
+are invalid. The remaining API freshness can reduce the TTL below 300 seconds.
+The SDK uses `Date`, `Age` and monotonic transit time to calculate the age of a guest
+response. Application response middleware can tighten caching policy within the
+limits set by the upstream response. A cache fill requires the unchanged upstream
+body and representation headers. A store can evict entries earlier. An expired
+guest entry requires a full fetch and upstream failures surface to the caller.
+
+Typed resources and direct synchronous sends share the compatible conditional
+public and opt-in member cache. Direct sends use the conditional policy exclusively.
+When a matching upstream `401`, `403`, `404` or `410` is observed, the SDK evicts
+the corresponding entries. If a `304` forbids reuse after the SDK supplied a
+validator on a synchronous `GET`, the SDK makes one unconditional fetch. The legacy
+`ttl`, `resource_ttls` and PSR-16 equivalents accept shorter values, including zero
+to disable the conditional cache for a resource.
+Posts, Search, Events and other non-website routes use their existing policies.
+Auth, registration, self-service, writes and the interactive contact-form GET bypass
+response storage. Form references in page content remain eligible for the guest cache.
+
+When the Laravel service provider uses a shared store that provides atomic locks,
+synchronous guest cache misses for the same key share one refresh, including
+transport retries. The lease covers the configured transport budget up to 120 seconds.
+Budgets outside that range and explicit PSR-16 stores use uncoordinated fetches,
+including a Laravel repository passed to `withCache()`. A waiter checks for a usable result
+for up to two seconds or its request timeout, whichever is shorter. If the lock is
+still held and the response is unavailable, the waiter receives `TransportException`.
+The async Saloon promise lifecycle can surface an unprocessed `304` or reject an
+HTTP error before cache response middleware runs. Guest caching and the unconditional
+follow-up use synchronous sends. Different keys, purges and uncached endpoints still
+produce upstream traffic and use API rate limits.
+
+For existing Laravel installations, add `website_enabled` and `website_ttl` under
+`cache` in a published `config/membergy.php` to use the new environment settings.
+The provider defaults missing options to enabled and 900 seconds. Set
+`MEMBERGY_WEBSITE_CACHE_ENABLED=false` to roll back the website policy, or
+`MEMBERGY_CACHE_ENABLED=false` to disable SDK response caching. Rebuild cached config
+when applicable and run `php artisan membergy:cache-clear` against each affected SDK
+store. With PSR-16, call `flush()` on a client configured for that store and namespace.
+
+Purge scopes are the API instance and version, tenant and SDK prefix. A resource
+purge such as `flush('pages')` includes lists, details and query variants across CMS
+credentials for that scope. A refresh that started before the purge cannot fill
+the new generation. Prior cache keys become cold on upgrade. Purging invalidates
+SDK lookups and old entries can remain in storage until their TTL elapses.
+Purges rely on the shared store retaining their generation markers.
+Calling `ResponseCache::invalidate()` directly without a namespace keeps its
+prefix-wide scope in the supplied stores. Use `MembergyClient::flush()` for an
+API- and tenant-scoped purge.
+
+An edit, unpublish, privacy change or remote CMS credential revocation can leave a
+previously eligible guest response visible until expiry or a consumer purge. Dropping
+the API opt-in header affects the next upstream fetch. For immediate withdrawal, keep
+the affected route out of this policy until the consumer caches can be invalidated
+reliably. HTML containing submission tickets should remain `private, no-store`.
+
 ## CI and automatic releases
 
-PRs and pushes to `main` run Composer validation, Pest, PHPStan and Pint in test
-mode on PHP 8.3 / Testbench 10 and PHP 8.4 / Testbench 11, with lowest and stable
-dependency resolution; Pint uses stable jobs to enforce the current formatter.
+PRs and pushes to `main` run Pest on PHP 8.3 with Testbench 10 and on PHP 8.4,
+8.5 and 8.6 with Testbench 11. Each PHP version uses both lowest and stable
+dependency resolution. PHP 8.6 uses Pest 5; the other jobs use Pest 4. A separate
+job on PHP 8.3 with Testbench 10 and stable dependencies validates the Composer
+manifest and runs PHPStan and Pint once. PHPStan reports findings as GitHub Actions
+annotations.
 Secretless CI uses `composer test -- --exclude-group=backend-fixture-sync`:
 only the real CMS fixture, CMS schema and registration cross-repository gates
 are excluded; all synthetic drift tests remain. `composer test` without that filter
 still requires both backend roots and fails if either is unavailable.
 
-Only a successful complete package quality matrix on a push to `main` starts the
-reusable release workflow. Package releases require no private backend credentials,
-checkout or attestation. Independent backend contract review and exclusive serial
-backend tests remain pending for provisional registration-v1; accepted corrections
-must be incorporated before that contract is integrated or guaranteed for consumers.
+The reusable release workflow starts only on a push to `main` and only after both
+the Pest matrix and the separate PHPStan and formatting job pass.
+Package releases require no private backend credentials, checkout or attestation.
+Independent backend contract review and exclusive serial backend tests remain
+pending for provisional registration-v1; accepted corrections must be incorporated
+before that contract is integrated or guaranteed for consumers.
 The real fixture and schema gates remain available separately with authoritative
 backend checkouts. Passing fixture sync does not replace backend review or runtime
 acceptance. Package `0.1.0` is early development and is not a DSTG launch.
@@ -117,7 +199,7 @@ notes; no PHP package version string is maintained.
 
 Only publication has `contents: write` and `pull-requests: read`; package quality
 has read access. Main runs and publication are serialized; superseded PR checks may
-be cancelled. Failed or cancelled matrix lanes prevent publication. PRs never
+be cancelled. Failed or cancelled quality checks prevent publication. PRs never
 release, and there is no manual release trigger. The action targets the validated
 push SHA. Re-runs retain the original push SHA, so only re-run the latest main run; older re-runs could publish older code as the next version. GitHub may replace pending runs with newer pushes. If publication is
 interrupted, inspect provider state before retrying. No backend deployment occurs.

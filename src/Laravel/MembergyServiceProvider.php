@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Lacodix\MembergySdk\Laravel;
 
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\Repository as LaravelCacheRepository;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
+use Lacodix\MembergySdk\Cache\CacheClock;
 use Lacodix\MembergySdk\Cache\CacheOptions;
 use Lacodix\MembergySdk\Cache\ResponseCache;
 use Lacodix\MembergySdk\Cache\SystemCacheClock;
@@ -43,6 +46,8 @@ class MembergyServiceProvider extends ServiceProvider
             'membergy'
         );
 
+        $this->app->singletonIf(CacheClock::class, SystemCacheClock::class);
+
         $this->app->singleton(ResponseCache::class, static function ($app): ResponseCache {
             $config = $app['config']['membergy'];
             $cacheConfig = $config['cache'] ?? [];
@@ -51,6 +56,7 @@ class MembergyServiceProvider extends ServiceProvider
             if (! $publicStore instanceof CacheInterface) {
                 throw new RuntimeException('The configured Membergy cache store must implement PSR-16.');
             }
+            $driver = $publicStore instanceof LaravelCacheRepository ? $publicStore->getStore() : null;
 
             $memberStore = null;
             if ((bool) ($cacheConfig['member_enabled'] ?? false)) {
@@ -70,8 +76,11 @@ class MembergyServiceProvider extends ServiceProvider
                     defaultTtl: (int) ($cacheConfig['ttl'] ?? 300),
                     staleTtl: (int) ($cacheConfig['stale_ttl'] ?? 86400),
                     resourceTtls: (array) ($cacheConfig['resource_ttls'] ?? []),
+                    websiteTtl: (int) ($cacheConfig['website_ttl'] ?? CacheOptions::DEFAULT_WEBSITE_TTL),
+                    websiteEnabled: (bool) ($cacheConfig['enabled'] ?? true) && (bool) ($cacheConfig['website_enabled'] ?? true),
                 ),
-                clock: new SystemCacheClock,
+                clock: $app->make(CacheClock::class),
+                publicLockProvider: $driver instanceof LockProvider ? $driver : null,
             );
         });
 

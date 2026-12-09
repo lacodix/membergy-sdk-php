@@ -175,7 +175,7 @@ it('never writes an unsubscribe token or response into the response cache', func
     MembergyClient::fromConnector($connector)->newsletter()->unsubscribeAll($token);
 
     $cacheSnapshot = serialize([$publicStore->values, $memberStore->values]);
-    $generationKey = hash('sha256', $options->prefix.'|generation|resource:newsletter');
+    $generationKey = hash('sha256', serialize([$options->prefix, 'generation', $connector->cacheNamespace(), 'resource:newsletter']));
 
     expect(array_keys($publicStore->values))->toBe([$generationKey])
         ->and(array_keys($memberStore->values))->toBe([$generationKey])

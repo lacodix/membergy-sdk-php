@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Lacodix\MembergySdk\Cache\CacheOptions;
+
 return [
 
     /*
@@ -84,9 +86,11 @@ return [
 
     /*
     |---------------------------------------------------------------------------
-    | Conditional response cache
+    | SDK response cache
     |---------------------------------------------------------------------------
     |
+    | Guest website responses use website_ttl for eligible pages, menus and
+    | boilerplates. The other TTLs apply to the existing conditional cache.
     | Public and member stores are separate policy boundaries even when they
     | point at the same Laravel cache driver. Member caching is opt-in and
     | still obeys private/no-store response directives from Membergy.
@@ -95,6 +99,8 @@ return [
     'cache' => [
         'enabled' => (bool) env('MEMBERGY_CACHE_ENABLED', true),
         'store' => env('MEMBERGY_CACHE_STORE'),
+        'website_enabled' => (bool) env('MEMBERGY_WEBSITE_CACHE_ENABLED', true),
+        'website_ttl' => (int) env('MEMBERGY_WEBSITE_CACHE_TTL', CacheOptions::DEFAULT_WEBSITE_TTL),
         'member_enabled' => (bool) env('MEMBERGY_MEMBER_CACHE_ENABLED', false),
         'member_store' => env('MEMBERGY_MEMBER_CACHE_STORE'),
         'prefix' => env('MEMBERGY_CACHE_PREFIX', 'membergy-sdk'),

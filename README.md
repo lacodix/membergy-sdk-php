@@ -27,7 +27,7 @@ website-ready scope are implemented:
 - [x] `me()->access()` (tenant access proof independent of person self-service)
 - [x] `me()->person()` (profile, dynamic form, updates)
 - [x] `me()->newsletter()` (member-owned category subscriptions)
-- [x] Conditional public/member cache partitions, ETag revalidation and explicit purge
+- [x] Guest website response caching, conditional public/member caching and targeted purge
 - [x] Optional recursive Blade renderer, responsive image helpers and Laravel installer
 - [x] API/SDK compatibility matrix, bounded retries, timeouts and rate-limit exception
 
@@ -271,36 +271,53 @@ Authenticated password changes retain their separate existing semantics.
 The backend retains its pre-existing raw-string `application/json` token response for old
 consumers. The SDK always opts into the structured auth-v1 vendor media type.
 
-### Conditional caching and transport resilience
+### Guest website cache
 
-Framework-agnostic consumers can add any PSR-16 stores without changing the resource API:
+Use the normal resource calls for guests, such as `$client->content()->pages()->find('willkommen')`.
+Guest lists and details for Pages, Menus and Boilerplates can reuse fresh SDK responses across
+requests. The API must explicitly allow a successful JSON response with `private`, `max-age`
+and `must-revalidate`. Requests use the server CMS credential and carry no visitor bearer,
+cookie or `Origin`. The SDK honors `no-store` and `no-cache` and skips responses that set
+cookies or vary on unrecognized headers.
+
+The guest cache defaults to 900 seconds, with a minimum configured value of 300 seconds.
+The remaining freshness allowed by the API can be shorter. The SDK accounts for `Date`,
+`Age` and response transit when calculating that limit.
+A fresh hit skips the API call. Once it expires, the SDK fetches again and surfaces any
+upstream error. Membergy's CMS API sends the cache opt-in headers on eligible guest
+responses. Deployments that return `private, no-store` continue to bypass response storage.
+
+Laravel uses its configured cache store by default. Outside Laravel, attach a PSR-16 store
+and share it between the clients that should reuse responses.
 
 ```php
 use Lacodix\MembergySdk\Cache\CacheOptions;
 
 $cached = $client->withCache(
     publicStore: $publicPsr16Store,
-    memberStore: $privatePerMemberPsr16Store,
     options: new CacheOptions(
         prefix: 'club-website',
-        resourceTtls: ['events' => 60, 'pages' => 300],
+        websiteTtl: 900,
     ),
 );
 
 $page = $cached->content()->pages()->find('willkommen');
-$cached->flush('pages'); // or flush() for every resource generation
+$cached->flush('pages'); // Lists, details and query variants for this API and tenant.
 ```
 
-Only successful JSON GET/HEAD responses with explicit compatible `Cache-Control`
-directives are stored. Fresh entries avoid a request; stale entries revalidate with both
-`If-None-Match` and `If-Modified-Since`, and a `304` restores the cached body.
-Server `no-store` always wins. Public and member keys use separate stores/scopes;
-both partitions also include a fingerprint of the Tenant CMS credential, so credentials
-cannot share cached content. No raw credential is stored in cache keys or tags. Existing
-cache entries become cold after this authentication change or a CMS credential rotation.
-response keys are opaque hashes of the namespace and request identity, never raw URLs
-or bearer tokens. Laravel leaves
-member caching disabled by default.
+The existing conditional cache still honors compatible `public` responses and opt-in
+member `private` responses. Eligible stale entries can revalidate using `ETag` or
+`Last-Modified`. Laravel leaves member caching off by default. The `resourceTtls` and
+`defaultTtl` options apply to this conditional policy and still accept shorter values.
+Typed resources and direct synchronous sends share compatible conditional entries.
+The fresh guest policy requires the SDK’s original Guzzle sender and handler stack.
+Posts, Search, Events and other resources use the conditional policy where applicable.
+Cached response keys are hashes that include the API, tenant, CMS credential, visitor
+scope, method, URI and representation.
+
+A website can cache page content that references a form. Each interactive form GET still
+fetches a fresh submission ticket. Ticket-bearing HTML should use `private, no-store`.
+Auth, self-service and form operations bypass response caching.
 
 Registration resources bypass SDK caching entirely, including private offers,
 prefill, token landings and document bytes. Resume credentials are supplied to each
@@ -413,11 +430,6 @@ The SDK uses its own Guzzle sender instead of global Laravel event/telemetry sen
 raw `debug`, `on_stats` and `on_headers` sender callbacks are disabled. Do not log low-level
 transport objects or manually inspect/send credential-bearing outgoing PSR requests.
 
-The current credential-gated backend returns content data/actions `private, no-store`
-without validators. The SDK honors that directive. Its conditional cache machinery stays
-available for compatible responses; a fresh cached entry cannot detect server-side
-revocation until revalidation/expiry, and authoritative 401/403 always replace stale data.
-
 Then resolve the client from the container or use the facade:
 
 ```php
@@ -431,12 +443,29 @@ precedence over the optional static token without leaking into Octane or later r
 Config-sourced static tokens remain available for CMS calls; registration offer GET and
 submit reject them before sending. Use `withoutUserToken()` for guests or the current
 applicant's session / explicit `withUserToken()` client for account registration.
-Public caching uses the configured Laravel cache store. Useful commands:
+Use the application’s default cache store or set `MEMBERGY_CACHE_STORE` to a persistent
+store shared by the website workers. The Laravel service provider uses atomic locks
+when the configured store supports them. Passing a store to `withCache()` uses PSR-16
+for fresh response reuse. [Refresh budget and rollback](docs/compatibility.md#guest-website-cache)
+
+In an already published `config/membergy.php`, add `cache.website_enabled` and
+`cache.website_ttl`, which the package config backs with `MEMBERGY_WEBSITE_CACHE_ENABLED`
+and `MEMBERGY_WEBSITE_CACHE_TTL`. The original `MEMBERGY_CACHE_ENABLED` switch disables all
+SDK response caching. For PSR-16 clients, use `CacheOptions(websiteEnabled: false)` to
+disable the guest policy or construct a client without a cache to disable all caching.
+
+`flush()` and these commands invalidate only this API and tenant in the configured
+cache prefix. Use the resource argument to keep other groups warm.
 
 ```bash
 php artisan membergy:cache-clear
 php artisan membergy:cache-clear pages
 ```
+
+After an edit, unpublish, visibility change or remote key revocation, the previously
+eligible guest response can remain visible until expiry or a purge. For rollback, disable
+the website cache, rebuild cached Laravel config if applicable, and purge the affected
+generations in each consumer. Withdrawing the API header affects future fetches.
 
 ### Optional Blade renderer
 

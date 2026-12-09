@@ -79,11 +79,23 @@ function assertSafeResourceException(Throwable $exception): void
         ->and($exception->getPrevious())->toBeNull()
         ->and(method_exists($exception, 'getResponse'))->toBeFalse()
         ->and(method_exists($exception, 'getPendingRequest'))->toBeFalse();
+    $trace = $exception->getTrace();
+    $dumpTrace = $trace;
+    foreach ($trace as $index => $frame) {
+        if ($frame['function'] === 'withResourceExceptionArguments') {
+            // Keep the entire SDK trace without dumping Pest's test runner state.
+            $dumpTrace = array_slice($trace, 0, $index + 1);
+            break;
+        }
+    }
+    $traceProperty = new ReflectionProperty(Exception::class, 'trace');
     ob_start();
     try {
+        $traceProperty->setValue($exception, $dumpTrace);
         var_dump($exception);
         $dump = (string) ob_get_contents();
     } finally {
+        $traceProperty->setValue($exception, $trace);
         ob_end_clean();
     }
     foreach (resourceExceptionMarkers() as $marker) {
@@ -92,7 +104,7 @@ function assertSafeResourceException(Throwable $exception): void
             ->and($dump)->not->toContain($marker);
     }
     expect($dump)->not->toContain('Saloon\\Http\\PendingRequest', 'Saloon\\Http\\Response', 'GuzzleHttp\\Exception');
-    foreach ($exception->getTrace() as $frame) {
+    foreach ($trace as $frame) {
         if (($frame['class'] ?? null) === AbstractResource::class && in_array($frame['function'], ['send', 'paginate'], true)) {
             expect($frame['args'][0] ?? null)->toBeInstanceOf(SensitiveParameterValue::class);
         }

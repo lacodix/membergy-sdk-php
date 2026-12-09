@@ -61,7 +61,7 @@ abstract class AbstractResource
     protected function send(#[SensitiveParameter] Request $request): Response
     {
         try {
-            return $this->connector->send($request)->throw();
+            return $this->connector->sendResource($request)->throw();
         } catch (FatalRequestException) {
             throw new TransportException;
         } catch (RequestException $exception) {
