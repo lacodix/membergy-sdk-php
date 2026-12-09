@@ -164,21 +164,23 @@ reliably. HTML containing submission tickets should remain `private, no-store`.
 
 ## CI and automatic releases
 
-PRs and pushes to `main` run Composer validation, Pest and PHPStan on PHP 8.3
-with Testbench 10 and on PHP 8.4, 8.5 and 8.6 with Testbench 11. Each PHP version
-uses both lowest and stable dependency resolution. PHP 8.6 uses Pest 5; the other
-jobs use Pest 4. PHPStan reports findings as GitHub Actions annotations, and the
-stable jobs also run Pint in test mode.
+PRs and pushes to `main` run Pest on PHP 8.3 with Testbench 10 and on PHP 8.4,
+8.5 and 8.6 with Testbench 11. Each PHP version uses both lowest and stable
+dependency resolution. PHP 8.6 uses Pest 5; the other jobs use Pest 4. A separate
+job on PHP 8.3 with Testbench 10 and stable dependencies validates the Composer
+manifest and runs PHPStan and Pint once. PHPStan reports findings as GitHub Actions
+annotations.
 Secretless CI uses `composer test -- --exclude-group=backend-fixture-sync`:
 only the real CMS fixture, CMS schema and registration cross-repository gates
 are excluded; all synthetic drift tests remain. `composer test` without that filter
 still requires both backend roots and fails if either is unavailable.
 
-Only a successful complete package quality matrix on a push to `main` starts the
-reusable release workflow. Package releases require no private backend credentials,
-checkout or attestation. Independent backend contract review and exclusive serial
-backend tests remain pending for provisional registration-v1; accepted corrections
-must be incorporated before that contract is integrated or guaranteed for consumers.
+The reusable release workflow starts only on a push to `main` and only after both
+the Pest matrix and the separate PHPStan and formatting job pass.
+Package releases require no private backend credentials, checkout or attestation.
+Independent backend contract review and exclusive serial backend tests remain
+pending for provisional registration-v1; accepted corrections must be incorporated
+before that contract is integrated or guaranteed for consumers.
 The real fixture and schema gates remain available separately with authoritative
 backend checkouts. Passing fixture sync does not replace backend review or runtime
 acceptance. Package `0.1.0` is early development and is not a DSTG launch.
@@ -197,7 +199,7 @@ notes; no PHP package version string is maintained.
 
 Only publication has `contents: write` and `pull-requests: read`; package quality
 has read access. Main runs and publication are serialized; superseded PR checks may
-be cancelled. Failed or cancelled matrix lanes prevent publication. PRs never
+be cancelled. Failed or cancelled quality checks prevent publication. PRs never
 release, and there is no manual release trigger. The action targets the validated
 push SHA. Re-runs retain the original push SHA, so only re-run the latest main run; older re-runs could publish older code as the next version. GitHub may replace pending runs with newer pushes. If publication is
 interrupted, inspect provider state before retrying. No backend deployment occurs.
