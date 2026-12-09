@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lacodix\MembergySdk\Tests\Integration;
 
+use ArrayObject;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\Repository;
@@ -58,7 +59,8 @@ final class LaravelCmsWebsiteCacheTest extends TestCase
         $this->app['config']->set('membergy.cache.website_ttl', 300);
         $clock = new MutableCacheClock;
         $this->app->instance(CacheClock::class, $clock);
-        $clients = [];
+        /** @var ArrayObject<int, MembergyClient> $clients */
+        $clients = new ArrayObject;
         $title = 'Original synthetic page';
         $mock = new MockClient([ShowPageRequest::class => static function () use (&$title): MockResponse {
             $payload = contractFixture('pages/show.json');
@@ -67,7 +69,7 @@ final class LaravelCmsWebsiteCacheTest extends TestCase
             return MockResponse::make($payload, headers: guestWebsiteCacheHeaders());
         }]);
 
-        Route::get('/website', static function (MembergyClient $client) use ($mock, &$clients): string {
+        Route::get('/website', static function (MembergyClient $client) use ($mock, $clients): string {
             $clients[] = $client;
             $client->connector()->withMockClient($mock);
 
@@ -80,12 +82,14 @@ final class LaravelCmsWebsiteCacheTest extends TestCase
         $this->app->forgetScopedInstances();
         $this->get('/website')->assertOk()->assertSeeText('Original synthetic page');
         $mock->assertSentCount(1);
+        self::assertCount(2, $clients);
         self::assertNotSame($clients[0], $clients[1]);
 
         $clock->advance(1);
         $this->app->forgetScopedInstances();
         $this->get('/website')->assertOk()->assertSeeText($title);
         $mock->assertSentCount(2);
+        self::assertCount(3, $clients);
         self::assertNotSame($clients[1], $clients[2]);
     }
 
@@ -309,7 +313,7 @@ final class LaravelCmsWebsiteCacheTest extends TestCase
         $this->app['config']->set('cache.stores.file.driver', 'membergy-observed-file');
         $this->app['config']->set('cache.stores.file.path', $directory.'/cache');
         $this->app['config']->set('cache.stores.file.lock_path', $directory.'/locks');
-        $this->app['cache']->extend('membergy-observed-file', static function ($app, array $config): Repository {
+        $this->app['cache']->extend('membergy-observed-file', function ($app, array $config): Repository {
             $store = new ContentionObservedFileStore($app['files'], $config['path']);
 
             return new Repository($store->setLockDirectory($config['lock_path']));

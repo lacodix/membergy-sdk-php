@@ -566,7 +566,7 @@ it('expires guest pages according to their apparent age from the upstream Date',
     $headers = [
         ...guestWebsiteCacheHeaders(),
         'Cache-Control' => 'private, max-age=5, must-revalidate',
-        'Date' => gmdate(DATE_RFC7231, $clock->now() - 4),
+        'Date' => gmdate('D, d M Y H:i:s \G\M\T', $clock->now() - 4),
     ];
     $client = new MembergyClient('https://api.membergy.test', 'demo', responseCache: new ResponseCache(new ArrayCache, clock: $clock), cmsToken: testCmsToken());
     $client->connector()->withMockClient($mock = new MockClient([ShowPageRequest::class => MockResponse::make(contractFixture('pages/show.json'), headers: $headers)]));
@@ -584,7 +584,7 @@ it('accounts for monotonic response transit alongside Date and Age even with a f
     $headers = [
         ...guestWebsiteCacheHeaders(),
         'Cache-Control' => 'private, max-age=5, must-revalidate',
-        'Date' => gmdate(DATE_RFC7231, $clock->now()),
+        'Date' => gmdate('D, d M Y H:i:s \G\M\T', $clock->now()),
         'Age' => '4',
     ];
     $response = MockResponse::make(contractFixture('pages/show.json'), headers: $headers);

@@ -164,9 +164,11 @@ reliably. HTML containing submission tickets should remain `private, no-store`.
 
 ## CI and automatic releases
 
-PRs and pushes to `main` run Composer validation, Pest, PHPStan and Pint in test
-mode on PHP 8.3 / Testbench 10 and PHP 8.4 / Testbench 11, with lowest and stable
-dependency resolution; Pint uses stable jobs to enforce the current formatter.
+PRs and pushes to `main` run Composer validation, Pest and PHPStan on PHP 8.3
+with Testbench 10 and on PHP 8.4, 8.5 and 8.6 with Testbench 11. Each PHP version
+uses both lowest and stable dependency resolution. PHP 8.6 uses Pest 5; the other
+jobs use Pest 4. PHPStan reports findings as GitHub Actions annotations, and the
+stable jobs also run Pint in test mode.
 Secretless CI uses `composer test -- --exclude-group=backend-fixture-sync`:
 only the real CMS fixture, CMS schema and registration cross-repository gates
 are excluded; all synthetic drift tests remain. `composer test` without that filter

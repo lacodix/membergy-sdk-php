@@ -16,6 +16,8 @@ use Saloon\Http\Response;
 
 final class ResponseCache
 {
+    private const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
+
     private const VARY_HEADERS = ['accept', 'authorization', 'cookie', 'origin', 'x-membergy-cms-token'];
 
     private const STORED_HEADERS = [
@@ -471,8 +473,8 @@ final class ResponseCache
         $dates = $response->getPsrResponse()->getHeader('Date');
         $apparentAge = 0.0;
         if ($dates !== []) {
-            $date = count($dates) === 1 ? DateTimeImmutable::createFromFormat('!'.DATE_RFC7231, $dates[0], new DateTimeZone('GMT')) : false;
-            if ($date === false || $date->format(DATE_RFC7231) !== $dates[0]) {
+            $date = count($dates) === 1 ? DateTimeImmutable::createFromFormat('!'.self::HTTP_DATE_FORMAT, $dates[0], new DateTimeZone('GMT')) : false;
+            if ($date === false || $date->format(self::HTTP_DATE_FORMAT) !== $dates[0]) {
                 return null;
             }
             $apparentAge = max(0.0, $receivedAt - $date->getTimestamp());
