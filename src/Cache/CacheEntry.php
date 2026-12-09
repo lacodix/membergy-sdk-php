@@ -16,6 +16,8 @@ final readonly class CacheEntry
         public int $staleUntil,
         public int $ttl,
         public int $staleTtl,
+        public bool $freshOnly = false,
+        public ?float $freshUntil = null,
     ) {}
 
     /** @param array<string, mixed> $value */
@@ -42,6 +44,7 @@ final readonly class CacheEntry
         $staleUntil = $value['stale_until'] ?? null;
         $ttl = $value['ttl'] ?? null;
         $staleTtl = $value['stale_ttl'] ?? null;
+        $freshUntil = $value['fresh_until'] ?? null;
 
         if (
             ! is_string($body)
@@ -51,6 +54,7 @@ final readonly class CacheEntry
             || ! is_int($staleUntil)
             || ! is_int($ttl)
             || ! is_int($staleTtl)
+            || ($freshUntil !== null && ! is_int($freshUntil) && ! is_float($freshUntil))
         ) {
             return null;
         }
@@ -64,6 +68,8 @@ final readonly class CacheEntry
             staleUntil: $staleUntil,
             ttl: $ttl,
             staleTtl: $staleTtl,
+            freshOnly: ($value['fresh_only'] ?? false) === true,
+            freshUntil: $freshUntil,
         );
     }
 
@@ -79,30 +85,37 @@ final readonly class CacheEntry
             'stale_until' => $this->staleUntil,
             'ttl' => $this->ttl,
             'stale_ttl' => $this->staleTtl,
+            'fresh_only' => $this->freshOnly,
+            'fresh_until' => $this->freshUntil,
         ];
     }
 
     public function isFresh(int $now): bool
     {
-        return $this->expiresAt > $now;
+        return $this->storedAt <= $now && $this->expiresAt > $now;
     }
 
     public function isStaleUsable(int $now): bool
     {
-        return $this->staleUntil > $now;
+        return ! $this->freshOnly && $this->storedAt <= $now && $this->staleUntil > $now;
     }
 
-    public function revalidated(int $now): self
+    public function revalidated(int $now, ?int $ttl = null, ?int $staleTtl = null): self
     {
+        $ttl ??= $this->ttl;
+        $staleTtl ??= $this->staleTtl;
+
         return new self(
             body: $this->body,
             status: $this->status,
             headers: $this->headers,
             storedAt: $now,
-            expiresAt: $now + $this->ttl,
-            staleUntil: $now + $this->ttl + $this->staleTtl,
-            ttl: $this->ttl,
-            staleTtl: $this->staleTtl,
+            expiresAt: $now + $ttl,
+            staleUntil: $now + $ttl + $staleTtl,
+            ttl: $ttl,
+            staleTtl: $staleTtl,
+            freshOnly: $this->freshOnly,
+            freshUntil: $this->freshUntil,
         );
     }
 }

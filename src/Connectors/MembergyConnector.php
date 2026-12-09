@@ -4,24 +4,27 @@ declare(strict_types=1);
 
 namespace Lacodix\MembergySdk\Connectors;
 
+use Closure;
 use GuzzleHttp\Promise\PromiseInterface;
 use InvalidArgumentException;
 use Lacodix\MembergySdk\Cache\ResponseCache;
 use Lacodix\MembergySdk\Cache\ResponseCacheMiddleware;
 use Lacodix\MembergySdk\Compatibility;
 use Lacodix\MembergySdk\Exceptions\CmsAuthenticationException;
+use Lacodix\MembergySdk\Exceptions\HttpRequestException;
 use Lacodix\MembergySdk\Exceptions\MembergyException;
 use Lacodix\MembergySdk\Exceptions\RegistrationIdentityException;
 use Lacodix\MembergySdk\Exceptions\TransportException;
 use Lacodix\MembergySdk\Exceptions\UnsafeRequestException;
 use Lacodix\MembergySdk\Http\MembergyPendingRequest;
-use Lacodix\MembergySdk\Requests\Content\AbstractContactFormRequest;
+use Lacodix\MembergySdk\Requests\Content;
 use Lacodix\MembergySdk\Requests\Registrations\AbstractRegistrationRequest;
 use Lacodix\MembergySdk\Requests\Registrations\ShowRegistrationOfferRequest;
 use Lacodix\MembergySdk\Requests\Registrations\SubmitRegistrationApplicationRequest;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\UriInterface;
+use Saloon\Contracts\Sender;
 use Saloon\Enums\Method;
 use Saloon\Enums\PipeOrder;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -35,6 +38,7 @@ use Saloon\Http\Response;
 use Saloon\Http\Senders\GuzzleSender;
 use Saloon\Traits\Plugins\HasTimeout;
 use SensitiveParameter;
+use WeakMap;
 
 /**
  * The Membergy API connector.
@@ -56,8 +60,29 @@ final class MembergyConnector extends Connector
 {
     use HasTimeout;
 
-    // Keep credential-bearing requests out of Laravel sender events/automatic telemetry.
-    protected string $defaultSender = GuzzleSender::class;
+    private const WEBSITE_READS = [
+        Content\ListPagesRequest::class => 'pages',
+        Content\ShowPageRequest::class => 'pages/',
+        Content\ListMenusRequest::class => 'menus',
+        Content\ShowMenuRequest::class => 'menus/',
+        Content\ListBoilerplatesRequest::class => 'boilerplates',
+        Content\ShowBoilerplateRequest::class => 'boilerplates/',
+    ];
+
+    private const CONDITIONAL_READS = [
+        Content\ListPostsRequest::class => 'posts',
+        Content\ShowPostRequest::class => 'posts/',
+        Content\ListPostCategoriesRequest::class => 'post-categories',
+        Content\ShowPostCategoryRequest::class => 'post-categories/',
+        Content\ListImagesRequest::class => 'images',
+        Content\ShowImageRequest::class => 'images/',
+        Content\ListFilesRequest::class => 'files',
+        Content\ShowFileRequest::class => 'files/',
+        Content\ListEventsRequest::class => 'events',
+        Content\ShowEventRequest::class => 'events/',
+        Content\ListNewsletterCategoriesRequest::class => 'newsletter/categories',
+        Content\SearchContentRequest::class => 'search',
+    ];
 
     protected string $baseUrl;
 
@@ -68,6 +93,12 @@ final class MembergyConnector extends Connector
     private bool $staticUserToken = false;
 
     private readonly \SensitiveParameterValue $cmsCredential;
+
+    /** @var WeakMap<Request, ResponseCacheMiddleware>|null */
+    private ?WeakMap $syncCacheRequests = null;
+
+    /** @var (Closure(Sender): bool)|null */
+    private ?Closure $ordinarySender = null;
 
     public function __construct(
         string $baseUrl,
@@ -109,6 +140,35 @@ final class MembergyConnector extends Connector
         return $this->baseUrl.'/api/'.$this->apiVersion;
     }
 
+    protected function defaultSender(): Sender
+    {
+        // Keep credential-bearing calls on the SDK's own sender.
+        $sender = new GuzzleSender;
+        $stack = $sender->getHandlerStack();
+        $original = clone $stack;
+        $this->ordinarySender = static function (Sender $active) use ($sender, $stack, $original): bool {
+            if ($active !== $sender || $stack !== $sender->getHandlerStack()) {
+                return false;
+            }
+
+            // Clear Guzzle's resolved callable on the copy, without composing or running any middleware.
+            $current = clone $stack;
+            $current->remove(static fn (callable $handler): callable => $handler);
+
+            return $current == $original;
+        };
+
+        return $sender;
+    }
+
+    /** @internal Guest cache entries require the SDK sender and its original handler stack. */
+    public function usesOrdinarySender(): bool
+    {
+        $sender = $this->sender();
+
+        return $this->ordinarySender !== null && ($this->ordinarySender)($sender);
+    }
+
     private function cmsToken(): ?string
     {
         $value = $this->cmsCredential->getValue();
@@ -128,10 +188,48 @@ final class MembergyConnector extends Connector
     /** @param callable(\Throwable, Request): bool|null $handleRetry */
     public function send(#[SensitiveParameter] Request $request, ?MockClient $mockClient = null, ?callable $handleRetry = null): Response
     {
+        return $this->sendSync($request, $mockClient, $handleRetry);
+    }
+
+    /** @internal Called by SDK resources with their own request objects. */
+    public function sendResource(#[SensitiveParameter] Request $request): Response
+    {
+        return $this->sendSync($request, website: true);
+    }
+
+    /** @param callable(\Throwable, Request): bool|null $handleRetry */
+    private function sendSync(
+        #[SensitiveParameter] Request $request,
+        ?MockClient $mockClient = null,
+        ?callable $handleRetry = null,
+        bool $website = false,
+    ): Response {
+        $middleware = $this->readCacheMiddleware($request, $website);
+        $previous = $this->syncCacheRequests[$request] ?? null;
+        if ($middleware !== null) {
+            $this->syncCacheRequests ??= new WeakMap;
+            $this->syncCacheRequests[$request] = $middleware;
+        }
+
         try {
-            return parent::send($request, $mockClient, $handleRetry);
+            $response = parent::send($request, $mockClient, $handleRetry);
+            if ($response->status() === 304 && $middleware?->prepareUnconditionalFetch()) {
+                $response = parent::send($request, $mockClient, static fn (): bool => false);
+                if ($website && $response->status() === 304) {
+                    throw new HttpRequestException(304);
+                }
+            }
+
+            return $response;
         } catch (FatalRequestException) {
             throw new TransportException;
+        } finally {
+            $middleware?->releaseRefreshLock();
+            if ($previous !== null && $this->syncCacheRequests !== null) {
+                $this->syncCacheRequests[$request] = $previous;
+            } elseif ($middleware !== null) {
+                unset($this->syncCacheRequests[$request]);
+            }
         }
     }
 
@@ -218,14 +316,97 @@ final class MembergyConnector extends Connector
         if ($this->staticUserToken && ($request instanceof ShowRegistrationOfferRequest || $request instanceof SubmitRegistrationApplicationRequest)) {
             throw new RegistrationIdentityException('A static server token cannot identify a registration applicant.');
         }
-        if ($this->responseCache === null || ($request instanceof AbstractRegistrationRequest || $request instanceof AbstractContactFormRequest)) {
+        if ($this->responseCache === null || ($request instanceof AbstractRegistrationRequest || $request instanceof Content\AbstractContactFormRequest)) {
             return;
         }
 
-        $middleware = new ResponseCacheMiddleware($this->responseCache, $this->cacheScope(), hash('sha256', $this->cmsToken() ?? ''));
+        $read = $this->syncCacheRequests[$request] ?? $this->readCacheMiddleware($request);
+        if ($read === null && in_array($request->getMethod(), [Method::GET, Method::HEAD], true)) {
+            return;
+        }
+        $middleware = $read ?? $this->cacheMiddleware();
+
         $pendingRequest->middleware()
-            ->onRequest($middleware, 'membergyResponseCache', PipeOrder::FIRST)
+            ->onRequest($middleware, 'membergyResponseCache', PipeOrder::LAST)
             ->onResponse($middleware->handleResponse(...), 'membergyResponseCache', PipeOrder::LAST);
+
+        if ($read !== null) {
+            // Record the upstream response before application middleware, then let both policies limit reuse.
+            $pendingRequest->middleware()->onResponse($middleware->observeResponse(...), 'membergyUpstreamCachePolicy', PipeOrder::FIRST);
+            $responses = $pendingRequest->middleware()->getResponsePipeline();
+            $pipes = $responses->getPipes();
+            $responses->setPipes([...array_slice($pipes, -1), ...array_slice($pipes, 0, -1)]);
+        }
+
+        if ($read === null || ! $pendingRequest->hasMockClient()) {
+            return;
+        }
+
+        // Resolve transport mocks after cache lookup and conditional headers, as on a real send.
+        $pipeline = $pendingRequest->middleware()->getRequestPipeline();
+        $pipes = $pipeline->getPipes();
+        foreach ($pipes as $index => $pipe) {
+            if ($pipe->name === 'determineMockResponse') {
+                unset($pipes[$index]);
+                $pipeline->setPipes($pipes);
+                $pipeline->pipe($pipe->callable, $pipe->name, PipeOrder::LAST);
+
+                break;
+            }
+        }
+    }
+
+    private function cacheMiddleware(?string $readUrl = null, ?string $resource = null, bool $website = false): ResponseCacheMiddleware
+    {
+        assert($this->responseCache !== null);
+
+        return new ResponseCacheMiddleware(
+            $this->responseCache,
+            $this->cacheScope(),
+            hash('sha256', $this->cmsToken() ?? ''),
+            $readUrl,
+            $resource,
+            $website,
+            $this->cacheNamespace(),
+        );
+    }
+
+    private function readCacheMiddleware(#[SensitiveParameter] Request $request, bool $website = false): ?ResponseCacheMiddleware
+    {
+        $websiteRoute = self::WEBSITE_READS[$request::class] ?? null;
+        $route = $websiteRoute ?? self::CONDITIONAL_READS[$request::class] ?? null;
+        if ($this->responseCache === null || $route === null || ($url = $this->cacheReadUrl($request, $route)) === null) {
+            return null;
+        }
+
+        return $this->cacheMiddleware(
+            $url,
+            explode('/', $route)[0],
+            $website && $websiteRoute !== null && $this->userToken === null,
+        );
+    }
+
+    private function cacheReadUrl(#[SensitiveParameter] Request $request, string $route): ?string
+    {
+        $endpoint = $request->resolveEndpoint();
+        $expected = '/tenant/'.rawurlencode($this->tenant).'/content/'.$route;
+        if (! $this->isRouteSegment($this->tenant) || ! str_starts_with($endpoint, $expected)) {
+            return null;
+        }
+
+        $suffix = substr($endpoint, strlen($expected));
+        if (str_ends_with($route, '/') ? ! $this->isRouteSegment(rawurldecode($suffix)) : $suffix !== '') {
+            return null;
+        }
+
+        return $this->resolveBaseUrl().$endpoint;
+    }
+
+    private function isRouteSegment(string $segment): bool
+    {
+        return ! in_array($segment, ['', '.', '..'], true)
+            && ! str_contains($segment, '\\')
+            && preg_match('~[\x00-\x20\x7f/?#%]~', $segment) === 0;
     }
 
     /** @param callable(PendingRequest, RequestInterface): void|null $onRequest */
@@ -276,9 +457,10 @@ final class MembergyConnector extends Connector
             return true;
         }
 
-        $status = $exception->getResponse()->status();
+        $response = $exception->getResponse();
+        $status = $response->status();
 
-        return $status === 429 || $status >= 500;
+        return ! $response->isCached() && ($status === 429 || $status >= 500);
     }
 
     /**
@@ -365,6 +547,16 @@ final class MembergyConnector extends Connector
     public function responseCache(): ?ResponseCache
     {
         return $this->responseCache;
+    }
+
+    /** @internal */
+    public function cacheNamespace(): string
+    {
+        return hash('sha256', serialize([
+            $this->origin($this->baseUrl),
+            parse_url($this->resolveBaseUrl(), PHP_URL_PATH),
+            $this->tenant,
+        ]));
     }
 
     public function cacheScope(): string

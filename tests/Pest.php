@@ -13,6 +13,16 @@ function testCmsToken(): string
     return hash('sha256', 'membergy-sdk-isolated-test-credential');
 }
 
+/** @return array<string, string> */
+function guestWebsiteCacheHeaders(): array
+{
+    return [
+        'Content-Type' => 'application/json',
+        'Cache-Control' => 'private, max-age=900, must-revalidate',
+        'Vary' => 'Accept, Authorization, Cookie, Origin, X-Membergy-Cms-Token, Referer, X-Livewire',
+    ];
+}
+
 function contractFixturePath(string $path): string
 {
     return __DIR__.'/Fixtures/Contracts/Cms/v1/'.ltrim($path, '/');

@@ -487,7 +487,8 @@ final class LaravelIntegrationTest extends TestCase
         ]));
 
         $store = $this->app->make(CacheFactory::class)->store();
-        $generation = $store->get(hash('sha256', 'membergy-sdk|generation|resource:posts'));
+        $namespace = $this->app->make(MembergyClient::class)->connector()->cacheNamespace();
+        $generation = $store->get(hash('sha256', serialize(['membergy-sdk', 'generation', $namespace, 'resource:posts'])));
 
         self::assertIsString($generation);
         self::assertNotSame('1', $generation);
