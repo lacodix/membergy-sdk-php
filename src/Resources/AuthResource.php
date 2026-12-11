@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Lacodix\MembergySdk\Resources;
 
+use JsonException;
 use Lacodix\MembergySdk\DataObjects\AccessToken;
 use Lacodix\MembergySdk\DataObjects\AuthResult;
+use Lacodix\MembergySdk\Exceptions\HydrationException;
 use Lacodix\MembergySdk\Requests\Auth\CompleteTwoFactorRequest;
 use Lacodix\MembergySdk\Requests\Auth\CreateTokenRequest;
+use Lacodix\MembergySdk\Requests\Auth\RequestAccountInvitationRequest;
 use Lacodix\MembergySdk\Requests\Auth\RequestPasswordResetLinkRequest;
 use Lacodix\MembergySdk\Requests\Auth\ResetPasswordRequest;
 use Lacodix\MembergySdk\Requests\Auth\RevokeCurrentTokenRequest;
@@ -43,6 +46,22 @@ final class AuthResource extends AbstractResource
         $response = $this->send(new RevokeCurrentTokenRequest);
 
         return AuthResult::fromArray(Payload::data(Payload::fromResponse($response)));
+    }
+
+    public function requestAccountInvitation(#[SensitiveParameter] string $email): AuthResult
+    {
+        $response = $this->send(new RequestAccountInvitationRequest($this->connector->tenant(), $email));
+        $status = 'invitation_requested';
+
+        try {
+            if ($response->status() === 202 && Payload::fromResponse($response) === ['data' => ['status' => $status]]) {
+                return new AuthResult(status: $status);
+            }
+        } catch (HydrationException|JsonException) {
+            // Report malformed acknowledgements without retaining the response or parser exception.
+        }
+
+        throw new HydrationException('Invalid account invitation acknowledgement.');
     }
 
     public function requestPasswordResetLink(string $email, ?string $tenant = null): AuthResult

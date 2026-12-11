@@ -10,7 +10,13 @@
       "$ref": "#/definitions/statusResponse"
     },
     {
+      "$ref": "#/definitions/accountInvitationRequested"
+    },
+    {
       "$ref": "#/definitions/authError"
+    },
+    {
+      "$ref": "#/definitions/cmsClientUnauthenticated"
     },
     {
       "$ref": "#/definitions/validationError"
@@ -94,6 +100,48 @@
               ]
             }
           }
+        }
+      }
+    },
+    "accountInvitationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email"],
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 255
+        }
+      }
+    },
+    "accountInvitationRequested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["data"],
+      "properties": {
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {
+              "const": "invitation_requested"
+            }
+          }
+        }
+      }
+    },
+    "cmsClientUnauthenticated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "code"],
+      "properties": {
+        "message": {
+          "const": "Unauthenticated."
+        },
+        "code": {
+          "const": "cms_client_unauthenticated"
         }
       }
     },

@@ -6,9 +6,12 @@ use Lacodix\MembergySdk\Connectors\MembergyConnector;
 use Lacodix\MembergySdk\DataObjects\AccessToken;
 use Lacodix\MembergySdk\DataObjects\AuthResult;
 use Lacodix\MembergySdk\Exceptions\AuthenticationException;
+use Lacodix\MembergySdk\Exceptions\CmsAuthenticationException;
 use Lacodix\MembergySdk\Exceptions\InvalidCredentialsException;
+use Lacodix\MembergySdk\Exceptions\MembergyException;
 use Lacodix\MembergySdk\Exceptions\RateLimitException;
 use Lacodix\MembergySdk\Exceptions\RequestValidationException;
+use Lacodix\MembergySdk\Exceptions\ResourceNotFoundException;
 use Lacodix\MembergySdk\Exceptions\TwoFactorRequiredException;
 use Lacodix\MembergySdk\MembergyClient;
 use Lacodix\MembergySdk\Requests\Auth\AbstractAuthRequest;
@@ -86,6 +89,36 @@ it('revokes the current bearer token and keeps the connector immutable', functio
             && $pending->headers()->get('Authorization') === 'Bearer member-token';
     });
 });
+
+it('hydrates the captured account invitation acknowledgement', function () {
+    $mock = new MockClient([MockResponse::make(contractFixture('auth/account-invitation-requested.json'), 202)]);
+    $result = authClient($mock)->auth()->requestAccountInvitation('member@example.test');
+
+    expect($result)->toBeInstanceOf(AuthResult::class)
+        ->and($result->status)->toBe('invitation_requested')
+        ->and($result->extra)->toBe([]);
+});
+
+it('maps captured account invitation errors to SDK exceptions', function (string $fixture, int $status, string $exceptionClass) {
+    $mock = new MockClient([MockResponse::make(contractFixture($fixture), $status)]);
+
+    try {
+        authClient($mock)->auth()->requestAccountInvitation('member@example.test');
+        Assert::fail('Expected an account invitation error.');
+    } catch (MembergyException $exception) {
+        expect($exception::class)->toBe($exceptionClass)
+            ->and($exception->getPrevious())->toBeNull();
+        if ($exception instanceof RequestValidationException) {
+            expect($exception->errorCode)->toBe('auth_validation_failed')
+                ->and($exception->errors)->toBe(['request' => ['Only an email field is allowed in the JSON body.']]);
+        }
+    }
+})->with([
+    'CMS credential rejected' => ['auth/account-invitation-unauthenticated.json', 401, CmsAuthenticationException::class],
+    'invitation disabled' => ['auth/account-invitation-disabled.json', 404, ResourceNotFoundException::class],
+    'invalid request' => ['auth/account-invitation-validation.json', 422, RequestValidationException::class],
+    'rate limited' => ['auth/account-invitation-rate-limited.json', 429, RateLimitException::class],
+]);
 
 it('requests a reset link and submits the complete password reset body', function () {
     $mock = new MockClient([

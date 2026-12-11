@@ -17,6 +17,7 @@ use Lacodix\MembergySdk\Exceptions\RegistrationIdentityException;
 use Lacodix\MembergySdk\Exceptions\TransportException;
 use Lacodix\MembergySdk\Exceptions\UnsafeRequestException;
 use Lacodix\MembergySdk\Http\MembergyPendingRequest;
+use Lacodix\MembergySdk\Requests\Auth\RequestAccountInvitationRequest;
 use Lacodix\MembergySdk\Requests\Content;
 use Lacodix\MembergySdk\Requests\Registrations\AbstractRegistrationRequest;
 use Lacodix\MembergySdk\Requests\Registrations\ShowRegistrationOfferRequest;
@@ -245,10 +246,10 @@ final class MembergyConnector extends Connector
     }
 
     /** @internal Transport boundary; never use the returned request for logging. */
-    public function authenticateCmsRequest(#[SensitiveParameter] RequestInterface $request): RequestInterface
+    public function authenticateCmsRequest(#[SensitiveParameter] RequestInterface $request, bool $guest = false): RequestInterface
     {
         $this->assertTrustedUri($request->getUri());
-        $this->assertVisitorAuthorization($request->getHeaderLine('Authorization'));
+        $this->assertVisitorAuthorization($request->getHeaderLine('Authorization'), $guest);
         if (strtolower($request->getHeaderLine('Host')) !== strtolower($request->getUri()->getAuthority())) {
             throw new UnsafeRequestException;
         }
@@ -256,9 +257,9 @@ final class MembergyConnector extends Connector
         return $request->withHeader('X-Membergy-Cms-Token', $this->cmsToken() ?? '');
     }
 
-    private function assertVisitorAuthorization(#[SensitiveParameter] mixed $value): void
+    private function assertVisitorAuthorization(#[SensitiveParameter] mixed $value, bool $guest = false): void
     {
-        $expected = $this->userToken === null ? '' : 'Bearer '.$this->userToken;
+        $expected = $guest || $this->userToken === null ? '' : 'Bearer '.$this->userToken;
         if (($value ?? '') !== $expected) {
             throw new UnsafeRequestException;
         }
@@ -309,14 +310,17 @@ final class MembergyConnector extends Connector
     {
         $pendingRequest->middleware()->onRequest(function (PendingRequest $pending): void {
             $this->assertTrustedUri($pending->getUri());
-            $this->assertVisitorAuthorization($pending->headers()->get('Authorization'));
+            if (! ($pending->getRequest() instanceof RequestAccountInvitationRequest)) {
+                $this->assertVisitorAuthorization($pending->headers()->get('Authorization'));
+            }
             $pending->config()->add('allow_redirects', false);
         }, 'membergyTrustedOrigin', PipeOrder::FIRST);
         $request = $pendingRequest->getRequest();
         if ($this->staticUserToken && ($request instanceof ShowRegistrationOfferRequest || $request instanceof SubmitRegistrationApplicationRequest)) {
             throw new RegistrationIdentityException('A static server token cannot identify a registration applicant.');
         }
-        if ($this->responseCache === null || ($request instanceof AbstractRegistrationRequest || $request instanceof Content\AbstractContactFormRequest)) {
+        if ($this->responseCache === null || $request instanceof RequestAccountInvitationRequest
+            || $request instanceof AbstractRegistrationRequest || $request instanceof Content\AbstractContactFormRequest) {
             return;
         }
 
