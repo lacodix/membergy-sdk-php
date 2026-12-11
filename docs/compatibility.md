@@ -78,7 +78,7 @@ Testimonials retain optional descriptions; missing media/file selections remain 
 Known `raw_html` and rich-text fields retain the existing backend-sanitized rendering
 contract; unknown block types and versions remain suppressed.
 
-All 64 current backend CMS JSON fixtures and the separate registry are byte-gated
+All 69 current backend CMS JSON fixtures and the separate registry are byte-gated
 against the authoritative checkout. The current schema family is mirrored in the existing
 AnchorNavigation fixture directory and compared independently. Synthetic anchor examples
 are not HTTP captures. Registration response/wire/schema parity is a separate gate and
@@ -318,3 +318,17 @@ only. The global broker still owns expiry, one-use validation and native reset e
 successful central/API resets now revoke website-scoped user tokens, retaining integrations.
 Newsletter DOI version 2 likewise binds the exact pending subscription generation; old v1
 links need reissuing and cannot authorize a later resubscription.
+
+## Account invitation request
+
+`auth()->requestAccountInvitation($email)` requires the additive auth-v1 backend route
+`POST /api/v1/tenant/{public_slug}/account-invitations` and the configured tenant's CMS
+credential. It accepts a 202 only with the closed `invitation_requested` acknowledgement.
+The SDK maps `401 cms_client_unauthenticated` to `CmsAuthenticationException` and uses
+the existing validation, rate-limit and transport exceptions.
+
+The five backend HTTP response captures for `202`, `401`, `404`, `422` and `429` are mirrored
+byte for byte under `tests/Fixtures/Contracts/Cms/v1/auth`. The matching `auth.schema.json`
+is mirrored under `tests/Fixtures/Contracts/AnchorNavigation/v1`. The auth resource tests
+exercise those response bodies through the SDK. Constructed Saloon and Guzzle responses
+provide separate transport unit evidence.

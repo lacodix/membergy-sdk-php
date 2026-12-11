@@ -1,0 +1,1 @@
+{"message":"The request parameters are invalid.","code":"auth_validation_failed","errors":{"request":["Only an email field is allowed in the JSON body."]}}

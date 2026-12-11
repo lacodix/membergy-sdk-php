@@ -23,7 +23,7 @@ website-ready scope are implemented:
 - [x] `newsletter()` (UUID categories, DOI subscribe / headless confirmation / signed unsubscribe request)
 - [x] Typed BlockDocument v1 DTOs, `UnknownBlock`, `UnknownMenuTarget`
 - [x] Configurable `MenuUrlResolver` foundation
-- [x] `auth()` (credentials and two-factor token, current-token revocation, password reset)
+- [x] `auth()` (credentials and two-factor token, current-token revocation, password reset, account invitation request)
 - [x] `me()->access()` (tenant access proof independent of person self-service)
 - [x] `me()->person()` (profile, dynamic form, updates)
 - [x] `me()->newsletter()` (member-owned category subscriptions)
@@ -270,6 +270,28 @@ Authenticated password changes retain their separate existing semantics.
 
 The backend retains its pre-existing raw-string `application/json` token response for old
 consumers. The SDK always opts into the structured auth-v1 vendor media type.
+
+### Requesting an account invitation
+
+```php
+$result = $client->auth()->requestAccountInvitation('visitor@example.org');
+// $result->status === 'invitation_requested'
+```
+
+This guest action sends `POST /api/v1/tenant/{public_slug}/account-invitations` with an
+email-only JSON body. It takes the public slug and `X-Membergy-Cms-Token` from the client
+configuration and requests `application/vnd.membergy.auth-v1+json`. Enable account invitation
+requests and external API access for that tenant in Membergy. The SDK builds the invitation
+headers itself and strips caller-supplied authorization, cookies, forwarding, referrer and
+other custom headers while preserving the caller's session. It bypasses the response cache
+and sends the POST without automatic retries.
+
+The SDK returns an `AuthResult` with an empty `extra` only for HTTP 202 with
+`{"data":{"status":"invitation_requested"}}`. The acknowledgement is neutral across
+email addresses. Malformed acknowledgements or additional fields raise `HydrationException`.
+Missing or rejected CMS credentials raise `CmsAuthenticationException`. Validation errors
+expose `RequestValidationException::errors`, throttling exposes `RateLimitException::retryAfterSeconds`,
+and connection failures raise `TransportException`.
 
 ### Guest website cache
 
@@ -586,7 +608,11 @@ Unit tests run locally. Integration tests use Saloon's `MockClient`
 to simulate HTTP responses — no running Membergy instance required. Both source
 checkouts are required for the separate fixture gates.
 
-The fixtures under `tests/Fixtures/Contracts/Cms/v1` contain all 64 current backend
+The account invitation hydration and error tests use five backend HTTP response captures.
+Separate Saloon and Guzzle tests use constructed responses as transport unit evidence.
+See the [account invitation compatibility notes](docs/compatibility.md#account-invitation-request).
+
+The fixtures under `tests/Fixtures/Contracts/Cms/v1` contain all 69 current backend
 CMS JSON fixtures (responses and document examples), plus `block-registry.json`.
 The gate requires the real `MEMBERGY_BACKEND_ROOT` checkout and compares complete
 path sets and every fixture byte. The schema family is mirrored under the existing
