@@ -286,12 +286,40 @@ headers itself and strips caller-supplied authorization, cookies, forwarding, re
 other custom headers while preserving the caller's session. It bypasses the response cache
 and sends the POST without automatic retries.
 
+Both invitation operations require an `https://` Membergy URL, server certificate
+verification, and the SDK's built-in Saloon/Guzzle transport. A local preview needs a
+TLS endpoint with a certificate trusted by PHP. For a private CA, use PHP's trust
+configuration or pass a readable local CA bundle through Guzzle's existing `verify`
+option.
+
 The SDK returns an `AuthResult` with an empty `extra` only for HTTP 202 with
 `{"data":{"status":"invitation_requested"}}`. The acknowledgement is neutral across
 email addresses. Malformed acknowledgements or additional fields raise `HydrationException`.
 Missing or rejected CMS credentials raise `CmsAuthenticationException`. Validation errors
-expose `RequestValidationException::errors`, throttling exposes `RateLimitException::retryAfterSeconds`,
+expose local messages for recognized fields in `RequestValidationException::errors`.
+Throttling exposes `RateLimitException::retryAfterSeconds`,
 and connection failures raise `TransportException`.
+
+### Accepting an account invitation
+
+```php
+$result = $client->auth()->acceptAccountInvitation($invitationToken, $newPassword, $passwordConfirmation);
+// $result->status === 'invitation_accepted'
+```
+
+Pass the token from the invitation link and both password fields from the website form.
+The SDK uses the configured tenant for `POST /api/v1/tenant/{public_slug}/account-invitations/accept`.
+It sends only `token`, `password` and `password_confirmation` in the JSON body and uses
+the same auth-v1 media type and CMS credential as the invitation request. The SDK sends
+one guest POST with `Cache-Control: no-store` and disables redirects and transport diagnostics.
+
+HTTP 200 with `{"data":{"status":"invitation_accepted"}}` returns an `AuthResult` with an
+empty `extra`. A malformed acknowledgement raises `HydrationException`. An unusable
+invitation (404) raises `ResourceNotFoundException`, and CMS credential failures (401 or
+403) raise `CmsAuthenticationException`. Validation errors (422) expose safe fields in
+`RequestValidationException::errors`. A rate limit (429) exposes the parsed `Retry-After`
+through `RateLimitException::retryAfterSeconds` when available. Connection failures raise
+`TransportException`.
 
 ### Guest website cache
 
@@ -604,15 +632,14 @@ MEMBERGY_REGISTRATION_BACKEND_ROOT=/path/to/registration-source \
 composer test
 ```
 
-Unit tests run locally. Integration tests use Saloon's `MockClient`
-to simulate HTTP responses — no running Membergy instance required. Both source
-checkouts are required for the separate fixture gates.
+Unit and integration tests run locally. Integration tests simulate HTTP responses with
+Saloon and Guzzle. The fixture gates compare against both backend source checkouts.
 
-The account invitation hydration and error tests use five backend HTTP response captures.
-Separate Saloon and Guzzle tests use constructed responses as transport unit evidence.
-See the [account invitation compatibility notes](docs/compatibility.md#account-invitation-request).
+The account invitation request and acceptance tests each exercise five backend HTTP response
+captures. Separate transport tests inspect the final Guzzle request and the subsequent
+member request. [Account invitation compatibility notes](docs/compatibility.md#account-invitation-acceptance).
 
-The fixtures under `tests/Fixtures/Contracts/Cms/v1` contain all 69 current backend
+The fixtures under `tests/Fixtures/Contracts/Cms/v1` contain all 74 current backend
 CMS JSON fixtures (responses and document examples), plus `block-registry.json`.
 The gate requires the real `MEMBERGY_BACKEND_ROOT` checkout and compares complete
 path sets and every fixture byte. The schema family is mirrored under the existing

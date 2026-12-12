@@ -1,0 +1,1 @@
+{"message":"The request parameters are invalid.","code":"auth_validation_failed","errors":{"token":["Token muss ausgef\u00fcllt werden."],"password":["Passwort muss ausgef\u00fcllt werden."],"password_confirmation":["Passwortbest\u00e4tigung muss ausgef\u00fcllt werden."]}}

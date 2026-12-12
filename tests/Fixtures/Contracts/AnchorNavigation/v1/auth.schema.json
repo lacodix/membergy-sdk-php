@@ -13,6 +13,9 @@
       "$ref": "#/definitions/accountInvitationRequested"
     },
     {
+      "$ref": "#/definitions/accountInvitationAccepted"
+    },
+    {
       "$ref": "#/definitions/authError"
     },
     {
@@ -127,6 +130,50 @@
           "properties": {
             "status": {
               "const": "invitation_requested"
+            }
+          }
+        }
+      }
+    },
+    "accountInvitationAcceptanceRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "password", "password_confirmation"],
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "password": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 72,
+          "pattern": "^[^\\x00]*$",
+          "description": "Membergy password policy applies, including mixed case, a number, and the compromised-password check. The server limits the password to 72 UTF-8 bytes."
+        },
+        "password_confirmation": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 72,
+          "pattern": "^[^\\x00]*$",
+          "description": "Must match password and fit within 72 UTF-8 bytes."
+        }
+      }
+    },
+    "accountInvitationAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["data"],
+      "properties": {
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {
+              "const": "invitation_accepted"
             }
           }
         }

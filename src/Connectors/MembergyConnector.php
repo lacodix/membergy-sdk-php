@@ -6,6 +6,7 @@ namespace Lacodix\MembergySdk\Connectors;
 
 use Closure;
 use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Promise\RejectedPromise;
 use InvalidArgumentException;
 use Lacodix\MembergySdk\Cache\ResponseCache;
 use Lacodix\MembergySdk\Cache\ResponseCacheMiddleware;
@@ -17,7 +18,7 @@ use Lacodix\MembergySdk\Exceptions\RegistrationIdentityException;
 use Lacodix\MembergySdk\Exceptions\TransportException;
 use Lacodix\MembergySdk\Exceptions\UnsafeRequestException;
 use Lacodix\MembergySdk\Http\MembergyPendingRequest;
-use Lacodix\MembergySdk\Requests\Auth\RequestAccountInvitationRequest;
+use Lacodix\MembergySdk\Requests\Auth\AbstractAccountInvitationRequest;
 use Lacodix\MembergySdk\Requests\Content;
 use Lacodix\MembergySdk\Requests\Registrations\AbstractRegistrationRequest;
 use Lacodix\MembergySdk\Requests\Registrations\ShowRegistrationOfferRequest;
@@ -170,6 +171,20 @@ final class MembergyConnector extends Connector
         return $this->ordinarySender !== null && ($this->ordinarySender)($sender);
     }
 
+    /** @internal Account invitations can only use the built-in transport over HTTPS. */
+    public function assertAccountInvitationTransport(): void
+    {
+        if ($this->origin($this->baseUrl)[0] !== 'https') {
+            throw new UnsafeRequestException;
+        }
+
+        $sender = $this->sender();
+        if (! $sender instanceof GuzzleSender || ! $this->usesOrdinarySender()
+            || $sender->getGuzzleClient()->getConfig('handler') !== $sender->getHandlerStack()) {
+            throw new UnsafeRequestException;
+        }
+    }
+
     private function cmsToken(): ?string
     {
         $value = $this->cmsCredential->getValue();
@@ -181,6 +196,9 @@ final class MembergyConnector extends Connector
     {
         if ($this->cmsToken() === null || trim($this->cmsToken()) === '' || preg_match('/[\x00-\x20\x7F]/', $this->cmsToken()) === 1) {
             throw new CmsAuthenticationException;
+        }
+        if ($request instanceof AbstractAccountInvitationRequest) {
+            $this->assertAccountInvitationTransport();
         }
 
         return new MembergyPendingRequest($this, $request, $mockClient);
@@ -205,6 +223,11 @@ final class MembergyConnector extends Connector
         ?callable $handleRetry = null,
         bool $website = false,
     ): Response {
+        if ($request instanceof AbstractAccountInvitationRequest) {
+            // Saloon calls the supplied retry callback before either handleRetry method.
+            $handleRetry = static fn (): bool => false;
+        }
+
         $middleware = $this->readCacheMiddleware($request, $website);
         $previous = $this->syncCacheRequests[$request] ?? null;
         if ($middleware !== null) {
@@ -236,9 +259,22 @@ final class MembergyConnector extends Connector
 
     public function sendAsync(#[SensitiveParameter] Request $request, ?MockClient $mockClient = null): PromiseInterface
     {
-        return parent::sendAsync($request, $mockClient)->otherwise(static function (\Throwable $exception): never {
+        $invitationTransportFailure = null;
+        if ($request instanceof AbstractAccountInvitationRequest) {
+            // Saloon captures the sender now and builds the pending request later.
+            try {
+                $this->assertAccountInvitationTransport();
+            } catch (UnsafeRequestException $exception) {
+                return new RejectedPromise($exception);
+            }
+
+            // Capture the trace before vendor promise callbacks can hold a request-bearing failure.
+            $invitationTransportFailure = new TransportException;
+        }
+
+        return parent::sendAsync($request, $mockClient)->otherwise(static function (\Throwable $exception) use ($invitationTransportFailure): never {
             if ($exception instanceof FatalRequestException) {
-                throw new TransportException;
+                throw $invitationTransportFailure ?? new TransportException;
             }
 
             throw $exception;
@@ -310,7 +346,7 @@ final class MembergyConnector extends Connector
     {
         $pendingRequest->middleware()->onRequest(function (PendingRequest $pending): void {
             $this->assertTrustedUri($pending->getUri());
-            if (! ($pending->getRequest() instanceof RequestAccountInvitationRequest)) {
+            if (! ($pending->getRequest() instanceof AbstractAccountInvitationRequest)) {
                 $this->assertVisitorAuthorization($pending->headers()->get('Authorization'));
             }
             $pending->config()->add('allow_redirects', false);
@@ -319,7 +355,7 @@ final class MembergyConnector extends Connector
         if ($this->staticUserToken && ($request instanceof ShowRegistrationOfferRequest || $request instanceof SubmitRegistrationApplicationRequest)) {
             throw new RegistrationIdentityException('A static server token cannot identify a registration applicant.');
         }
-        if ($this->responseCache === null || $request instanceof RequestAccountInvitationRequest
+        if ($this->responseCache === null || $request instanceof AbstractAccountInvitationRequest
             || $request instanceof AbstractRegistrationRequest || $request instanceof Content\AbstractContactFormRequest) {
             return;
         }

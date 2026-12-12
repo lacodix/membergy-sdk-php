@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lacodix\MembergySdk\Http;
 
 use Lacodix\MembergySdk\Connectors\MembergyConnector;
+use Lacodix\MembergySdk\Requests\Auth\AbstractAccountInvitationRequest;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Saloon\Http\PendingRequest;
@@ -24,16 +25,23 @@ final class MembergyResponse extends Response
         unset($senderException); // Never retain the sender's credential-bearing exception chain.
         $connector = $pendingRequest->getConnector();
         assert($connector instanceof MembergyConnector);
+        $streams = $pendingRequest->getFactoryCollection()->streamFactory;
         $body = (string) $psrResponse->getBody();
         $safeBody = $connector->redactCredentials($body);
-        $psrResponse = $psrResponse->withBody($pendingRequest->getFactoryCollection()->streamFactory->createStream($safeBody));
+        $psrResponse = $psrResponse->withBody($streams->createStream($safeBody));
         if ($body !== $safeBody) {
             $psrResponse = $psrResponse->withoutHeader('Content-Length');
         }
         foreach ($psrResponse->getHeaders() as $name => $values) {
             $psrResponse = $psrResponse->withHeader($name, array_map($connector->redactCredentials(...), $values));
         }
-        parent::__construct($psrResponse, $pendingRequest, $psrRequest->withoutHeader('X-Membergy-Cms-Token'));
+
+        $psrRequest = $psrRequest->withoutHeader('X-Membergy-Cms-Token');
+        if ($pendingRequest->getRequest() instanceof AbstractAccountInvitationRequest) {
+            $psrRequest = $psrRequest->withoutHeader('Content-Length')->withBody($streams->createStream());
+        }
+
+        parent::__construct($psrResponse, $pendingRequest, $psrRequest);
     }
 
     /** @return array<string, int> */

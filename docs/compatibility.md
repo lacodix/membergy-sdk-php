@@ -78,7 +78,7 @@ Testimonials retain optional descriptions; missing media/file selections remain 
 Known `raw_html` and rich-text fields retain the existing backend-sanitized rendering
 contract; unknown block types and versions remain suppressed.
 
-All 69 current backend CMS JSON fixtures and the separate registry are byte-gated
+All 74 current backend CMS JSON fixtures and the separate registry are byte-gated
 against the authoritative checkout. The current schema family is mirrored in the existing
 AnchorNavigation fixture directory and compared independently. Synthetic anchor examples
 are not HTTP captures. Registration response/wire/schema parity is a separate gate and
@@ -331,4 +331,36 @@ The five backend HTTP response captures for `202`, `401`, `404`, `422` and `429`
 byte for byte under `tests/Fixtures/Contracts/Cms/v1/auth`. The matching `auth.schema.json`
 is mirrored under `tests/Fixtures/Contracts/AnchorNavigation/v1`. The auth resource tests
 exercise those response bodies through the SDK. Constructed Saloon and Guzzle responses
-provide separate transport unit evidence.
+exercise the final Guzzle request through an independent Saloon mock.
+
+## Account invitation acceptance
+
+`auth()->acceptAccountInvitation($token, $password, $passwordConfirmation)` requires a
+backend with the auth-v1 route `POST /api/v1/tenant/{public_slug}/account-invitations/accept`.
+The SDK takes the slug and CMS credential from the client configuration. Both invitation
+POSTs use the same header allowlist, send the method's JSON fields, bypass the cache, and
+disable automatic retries and redirects. Membergy validates the password and confirmation,
+including a server-side limit of 72 UTF-8 bytes per field.
+
+Both operations require HTTPS and server certificate verification. Insecure `verify`
+values, request-level handlers, modified Guzzle stacks, and nonempty raw `curl` and
+`stream_context` options fail with `UnsafeRequestException` before dispatch. Configure
+the PHP trust store or use Guzzle's existing `verify` option with a readable local CA
+bundle file for a private CA. Local previews require a trusted TLS endpoint too.
+
+Acceptance requires HTTP 200 and the exact `{"data":{"status":"invitation_accepted"}}`
+envelope. The SDK maps 401 and 403 to `CmsAuthenticationException`, 404 to
+`ResourceNotFoundException`, 422 to `RequestValidationException`, and 429 to
+`RateLimitException`. Both operations use fixed local validation messages for recognized
+fields and parse `Retry-After`. Transport failures use `TransportException`.
+
+Low-level Saloon responses retain the upstream response body and headers with the SDK's
+existing credential redaction. Their diagnostic PSR request omits the invitation payload
+and CMS credential. PHP serialization of the invitation request or its pending request
+is blocked. Trusted application code can still inspect the original request and pending
+request in process, including their payload, or explicitly create a PSR request for
+dispatch. Treat those objects and low-level upstream responses as sensitive.
+
+The SDK exercises the five mirrored backend HTTP response captures (200, 401, 404, 422,
+and 429) and checks their byte parity and the auth-v1 schema through `backend-fixture-sync`.
+Separate tests use constructed responses to verify the final Guzzle request and retry policy.
