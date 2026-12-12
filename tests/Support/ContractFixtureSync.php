@@ -20,7 +20,7 @@ final class ContractFixtureSync
             self::paths($backendFixtures),
             static fn (string $path): bool => ! str_starts_with($path, 'registration/'),
         ));
-        Assert::assertCount(69, $backendPaths, 'The frozen backend contract contains 69 CMS fixtures.');
+        Assert::assertCount(74, $backendPaths, 'The frozen backend contract contains 74 CMS fixtures.');
 
         $expectedSdkPaths = [...$backendPaths, 'block-registry.json'];
         sort($expectedSdkPaths);

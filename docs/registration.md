@@ -214,7 +214,7 @@ bank storage and authoritative consent text, with no User or SepaMandate created
 before the existing onboarding/admission process. Copying metadata alone cannot
 establish integrated browser compatibility, which remains separately required.
 
-The CMS gate checks 69 CMS fixtures plus BlockRegistry against its authoritative source. The
+The CMS gate checks 74 CMS fixtures plus BlockRegistry against its authoritative source. The
 registration gate independently checks all 53 real response files, exact binary
 bytes, request/status/header metadata, schema, OpenAPI and provenance. Both gates
 fail when their checkout is missing. They run separately from secretless package CI

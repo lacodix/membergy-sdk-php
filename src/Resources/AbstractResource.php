@@ -17,6 +17,8 @@ use Lacodix\MembergySdk\Exceptions\ResourceNotFoundException;
 use Lacodix\MembergySdk\Exceptions\SelfServiceForbiddenException;
 use Lacodix\MembergySdk\Exceptions\TransportException;
 use Lacodix\MembergySdk\Exceptions\TwoFactorRequiredException;
+use Lacodix\MembergySdk\Requests\Auth\AbstractAccountInvitationRequest;
+use Lacodix\MembergySdk\Requests\Auth\AcceptAccountInvitationRequest;
 use Lacodix\MembergySdk\Support\Data;
 use Lacodix\MembergySdk\Support\Payload;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -78,6 +80,18 @@ abstract class AbstractResource
                 );
             }
 
+            if ($status === 422 && $request instanceof AbstractAccountInvitationRequest) {
+                throw $this->invitationValidation($response, $request instanceof AcceptAccountInvitationRequest);
+            }
+
+            if ($request instanceof AcceptAccountInvitationRequest) {
+                throw match ($status) {
+                    401, 403 => new CmsAuthenticationException,
+                    404 => new ResourceNotFoundException('The Membergy account invitation is unavailable.'),
+                    default => new HttpRequestException($status),
+                };
+            }
+
             $payload = $this->errorPayload($response);
             $code = $this->errorCode($payload);
 
@@ -95,6 +109,12 @@ abstract class AbstractResource
 
             if ($status === 422) {
                 throw new RequestValidationException($this->validationErrors($payload), errorCode: $code);
+            }
+
+            if ($request instanceof AbstractAccountInvitationRequest) {
+                throw $status === 404
+                    ? new ResourceNotFoundException('The requested Membergy resource was not found.')
+                    : new HttpRequestException($status);
             }
 
             if ($code === 'auth_two_factor_required' && is_array($payload)) {
@@ -150,6 +170,31 @@ abstract class AbstractResource
         $code = $payload['code'] ?? null;
 
         return is_string($code) ? $code : null;
+    }
+
+    private function invitationValidation(#[SensitiveParameter] Response $response, bool $accepting): RequestValidationException
+    {
+        $messages = $accepting ? [
+            'token' => 'Use a valid account invitation link.',
+            'password' => 'Enter a password that meets the Membergy password requirements.',
+            'password_confirmation' => 'Confirm the password using the same value.',
+            'request' => 'Only token, password and password_confirmation are allowed in the JSON body.',
+        ] : [
+            'email' => 'Enter a valid email address.',
+            'request' => 'Only an email field is allowed in the JSON body.',
+        ];
+
+        $payload = $this->errorPayload($response);
+        $code = $this->errorCode($payload);
+        $reported = $this->validationErrors($payload);
+        $errors = [];
+        foreach ($messages as $field => $message) {
+            if (isset($reported[$field])) {
+                $errors[$field] = [$message];
+            }
+        }
+
+        return new RequestValidationException($errors, errorCode: $code === 'auth_validation_failed' ? 'auth_validation_failed' : null);
     }
 
     /**
