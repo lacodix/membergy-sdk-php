@@ -762,6 +762,49 @@ it('uses local account invitation acceptance validation messages and allowlisted
         ->and($wire)->toHaveCount(1);
 });
 
+it('rejects account invitation passwords over 72 bytes without sending a request', function (string $password) {
+    $token = 'synthetic-invitation-credential';
+    $client = new MembergyClient('https://api.membergy.test', 'my-club', cmsToken: testCmsToken());
+    $wire = new MockHandler([new PsrResponse(200, [], ACCOUNT_INVITATION_ACCEPTED_ACK)]);
+    useAccountInvitationWireFixture($client->connector(), $wire);
+
+    try {
+        $client->auth()->acceptAccountInvitation($token, $password, $password);
+        Assert::fail('Expected the SDK to reject the password before sending.');
+    } catch (RequestValidationException $exception) {
+        expect($exception->errorCode)->toBe('password_too_long')
+            ->and($exception->errors)->toBe(['password' => ['The password is too long. Choose a shorter password.']])
+            ->and($exception->getPrevious())->toBeNull()
+            ->and((string) $exception)->not->toContain($token)
+            ->and((string) $exception)->not->toContain($password);
+    }
+
+    expect($wire->getLastRequest())->toBeNull();
+})->with([
+    '73 ASCII bytes' => [str_repeat('a', 70).'Ab1'],
+    '73 UTF-8 bytes' => [str_repeat('é', 35).'Ab1'],
+]);
+
+it('sends account invitation passwords of exactly 72 bytes unchanged', function (string $password) {
+    $client = new MembergyClient('https://api.membergy.test', 'my-club', cmsToken: testCmsToken());
+    $wire = new MockHandler([new PsrResponse(200, [], ACCOUNT_INVITATION_ACCEPTED_ACK)]);
+    useAccountInvitationWireFixture($client->connector(), $wire);
+
+    $result = $client->auth()->acceptAccountInvitation('test-token', $password, $password);
+
+    $request = $wire->getLastRequest();
+    assert($request instanceof RequestInterface);
+    expect($result->status)->toBe('invitation_accepted')
+        ->and(json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR))->toBe([
+            'token' => 'test-token',
+            'password' => $password,
+            'password_confirmation' => $password,
+        ]);
+})->with([
+    '72 ASCII bytes' => [str_repeat('a', 69).'Ab1'],
+    '72 UTF-8 bytes' => [' '.str_repeat('é', 34).'Ab1'],
+]);
+
 it('rejects unencodable account invitation acceptance parameters without retaining the input or sending', function () {
     $client = new MembergyClient('https://api.membergy.test', 'my-club', cmsToken: testCmsToken());
     $wire = new MockHandler([new PsrResponse(200, [], ACCOUNT_INVITATION_ACCEPTED_ACK)]);
