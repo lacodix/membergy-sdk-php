@@ -8,6 +8,7 @@ use JsonException;
 use Lacodix\MembergySdk\DataObjects\AccessToken;
 use Lacodix\MembergySdk\DataObjects\AuthResult;
 use Lacodix\MembergySdk\Exceptions\HydrationException;
+use Lacodix\MembergySdk\Exceptions\RequestValidationException;
 use Lacodix\MembergySdk\Requests\Auth\AcceptAccountInvitationRequest;
 use Lacodix\MembergySdk\Requests\Auth\CompleteTwoFactorRequest;
 use Lacodix\MembergySdk\Requests\Auth\CreateTokenRequest;
@@ -21,6 +22,8 @@ use SensitiveParameter;
 
 final class AuthResource extends AbstractResource
 {
+    private const int INVITATION_PASSWORD_MAX_BYTES = 72;
+
     public function tokenFromCredentials(
         string $email,
         #[SensitiveParameter] string $password,
@@ -62,6 +65,13 @@ final class AuthResource extends AbstractResource
         #[SensitiveParameter] string $password,
         #[SensitiveParameter] string $passwordConfirmation,
     ): AuthResult {
+        if (strlen($password) > self::INVITATION_PASSWORD_MAX_BYTES) {
+            throw new RequestValidationException(
+                ['password' => ['The password is too long. Choose a shorter password.']],
+                errorCode: 'password_too_long',
+            );
+        }
+
         $response = $this->send(new AcceptAccountInvitationRequest(
             $this->connector->tenant(), $token, $password, $passwordConfirmation,
         ));

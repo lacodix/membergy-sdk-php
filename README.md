@@ -308,6 +308,12 @@ $result = $client->auth()->acceptAccountInvitation($invitationToken, $newPasswor
 ```
 
 Pass the token from the invitation link and both password fields from the website form.
+If the new password exceeds 72 UTF-8 bytes, the SDK throws `RequestValidationException`
+with `errorCode` set to `password_too_long` and a `password` field error without making an
+HTTP request. The SDK does not truncate or normalize passwords; Membergy still validates
+all submitted passwords. Use the error code to localize the message, for example:
+"The password is too long. Choose a shorter password."
+
 The SDK uses the configured tenant for `POST /api/v1/tenant/{public_slug}/account-invitations/accept`.
 It sends only `token`, `password` and `password_confirmation` in the JSON body and uses
 the same auth-v1 media type and CMS credential as the invitation request. The SDK sends
