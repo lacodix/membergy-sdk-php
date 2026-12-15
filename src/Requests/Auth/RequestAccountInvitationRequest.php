@@ -8,9 +8,21 @@ use SensitiveParameter;
 
 final class RequestAccountInvitationRequest extends AbstractAccountInvitationRequest
 {
-    public function __construct(string $tenant, #[SensitiveParameter] private readonly string $email)
-    {
+    public const VISITOR_IP_HEADER = 'X-Membergy-Client-IP';
+
+    public function __construct(
+        string $tenant,
+        #[SensitiveParameter] private readonly string $email,
+        #[SensitiveParameter] private readonly ?string $visitorIp = null,
+    ) {
         parent::__construct($tenant);
+    }
+
+    public function visitorIp(): ?string
+    {
+        return $this->visitorIp !== null && filter_var($this->visitorIp, FILTER_VALIDATE_IP) !== false
+            ? $this->visitorIp
+            : null;
     }
 
     public function resolveEndpoint(): string

@@ -10,6 +10,7 @@ use Lacodix\MembergySdk\Exceptions\RequestValidationException;
 use Lacodix\MembergySdk\Exceptions\TransportException;
 use Lacodix\MembergySdk\Exceptions\UnsafeRequestException;
 use Lacodix\MembergySdk\Requests\Auth\AbstractAccountInvitationRequest;
+use Lacodix\MembergySdk\Requests\Auth\RequestAccountInvitationRequest;
 use Psr\Http\Message\RequestInterface;
 use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\PendingRequest;
@@ -80,6 +81,9 @@ final class MembergyPendingRequest extends PendingRequest
             }
             foreach (AbstractAccountInvitationRequest::HEADERS as $name => $value) {
                 $request = $request->withHeader($name, $value);
+            }
+            if ($operation instanceof RequestAccountInvitationRequest && ($visitorIp = $operation->visitorIp()) !== null) {
+                $request = $request->withHeader(RequestAccountInvitationRequest::VISITOR_IP_HEADER, $visitorIp);
             }
             $request = $request->withMethod($operation->getMethod()->value)
                 ->withUri($uri->withQuery(''), true)

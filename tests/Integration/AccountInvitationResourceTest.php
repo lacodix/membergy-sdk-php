@@ -261,6 +261,54 @@ it('sends an email-only auth-v1 POST with the configured CMS credential and no v
         ->and($store->writes)->toBe(0);
 });
 
+it('sends an explicit visitor IP only on the opted-in invitation request', function () {
+    $connector = new MembergyConnector('https://api.membergy.test', 'my-club', cmsToken: testCmsToken());
+    $response = new PsrResponse(202, [], ACCOUNT_INVITATION_ACK);
+    $wire = new MockHandler([$response, $response]);
+    useAccountInvitationWireFixture($connector, $wire);
+    $connector->headers()->merge(['X-Membergy-Client-IP' => '192.0.2.90', 'X-Forwarded-For' => '192.0.2.91']);
+    $auth = MembergyClient::fromConnector($connector)->auth();
+
+    $auth->requestAccountInvitation('visitor@example.test', '2001:db8::1');
+    expect($wire->getLastRequest()?->getHeader('X-Membergy-Client-IP'))->toBe(['2001:db8::1'])
+        ->and($wire->getLastRequest()?->hasHeader('X-Forwarded-For'))->toBeFalse();
+
+    $auth->requestAccountInvitation('visitor@example.test');
+    expect($wire->getLastRequest()?->hasHeader('X-Membergy-Client-IP'))->toBeFalse();
+});
+
+it('omits an unusable explicit invitation visitor IP', function (string $visitorIp) {
+    $connector = new MembergyConnector('https://api.membergy.test', 'my-club', cmsToken: testCmsToken());
+    $wire = new MockHandler([new PsrResponse(202, [], ACCOUNT_INVITATION_ACK)]);
+    useAccountInvitationWireFixture($connector, $wire);
+
+    MembergyClient::fromConnector($connector)->auth()->requestAccountInvitation('visitor@example.test', $visitorIp);
+
+    expect($wire->getLastRequest()?->hasHeader('X-Membergy-Client-IP'))->toBeFalse();
+})->with(['empty' => '', 'multiple' => '192.0.2.1, 192.0.2.2', 'multiline' => "192.0.2.1\r\n192.0.2.2"]);
+
+it('does not retain the invitation visitor IP in response diagnostics', function () {
+    $visitorIp = '2001:db8::51';
+    $mock = new MockClient([MockResponse::make([
+        'message' => 'Fixture for '.$visitorIp,
+    ], 429, ['Retry-After' => '42', 'X-Diagnostic' => 'Fixture for '.$visitorIp])]);
+    $connector = accountInvitationMockClient($mock, testCmsToken())->connector();
+
+    try {
+        $connector->send(new RequestAccountInvitationRequest('my-club', 'visitor@example.test', $visitorIp));
+        Assert::fail('Expected the rate-limited response to throw.');
+    } catch (RequestException $exception) {
+        $response = $exception->getResponse();
+        expect($exception->getMessage())->not->toContain($visitorIp);
+    }
+
+    expect($response->status())->toBe(429)
+        ->and($response->getPsrRequest()->hasHeader('X-Membergy-Client-IP'))->toBeFalse()
+        ->and($response->json('message'))->toBe('Fixture for [Filtered]')
+        ->and($response->header('X-Diagnostic'))->toBe('Fixture for [Filtered]')
+        ->and($response->header('Retry-After'))->toBe('42');
+});
+
 it('keeps only SDK invitation headers at the Guzzle boundary and preserves caller headers for member requests', function () {
     $connector = new MembergyConnector('https://api.membergy.test:8443', 'my-club', 'visitor-bearer', cmsToken: testCmsToken());
     $wire = new MockHandler([new PsrResponse(202, [], ACCOUNT_INVITATION_ACK), new PsrResponse(200)]);
