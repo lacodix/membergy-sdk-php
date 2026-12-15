@@ -53,9 +53,11 @@ final class AuthResource extends AbstractResource
         return AuthResult::fromArray(Payload::data(Payload::fromResponse($response)));
     }
 
-    public function requestAccountInvitation(#[SensitiveParameter] string $email): AuthResult
-    {
-        $response = $this->send(new RequestAccountInvitationRequest($this->connector->tenant(), $email));
+    public function requestAccountInvitation(
+        #[SensitiveParameter] string $email,
+        #[SensitiveParameter] ?string $visitorIp = null,
+    ): AuthResult {
+        $response = $this->send(new RequestAccountInvitationRequest($this->connector->tenant(), $email, $visitorIp));
 
         return $this->invitationAcknowledgement($response, 202, 'invitation_requested');
     }

@@ -286,6 +286,12 @@ headers itself and strips caller-supplied authorization, cookies, forwarding, re
 other custom headers while preserving the caller's session. It bypasses the response cache
 and sends the POST without automatic retries.
 
+Optionally pass `visitorIp: $visitorIp` as the second argument. Supply a single IPv4 or
+IPv6 address resolved by the website's trusted ingress, never a browser-supplied forwarding
+header. The SDK reads no incoming request state and sends `X-Membergy-Client-IP` only for
+this operation. Missing or invalid values are omitted. Membergy uses the header only for
+rate limiting and only for expressly enabled CMS integrations; the shared limit still applies.
+
 Both invitation operations require an `https://` Membergy URL, server certificate
 verification, and the SDK's built-in Saloon/Guzzle transport. A local preview needs a
 TLS endpoint with a certificate trusted by PHP. For a private CA, use PHP's trust
